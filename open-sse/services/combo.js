@@ -3,6 +3,7 @@
  */
 
 import { checkFallbackError, formatRetryAfter } from "./accountFallback.js";
+import { classifyClaudeError } from "../utils/claudeCloaking.js";
 import { unavailableResponse } from "../utils/error.js";
 import { parseModel } from "./model.js";
 import { extractTextContent } from "../translator/formats/gemini.js";
@@ -535,9 +536,18 @@ export async function handleComboChat({
 
       // Check if should fallback to next model
       const { provider } = parseModel(modelStr);
-      let { shouldFallback, cooldownMs, requestScoped } = checkFallbackError(result.status, errorText, 0, provider);
+      const claudeError = provider === "claude"
+        ? classifyClaudeError(result.status, errorText, result.headers)
+        : null;
+      let { shouldFallback, cooldownMs, requestScoped } = claudeError
+        ? {
+            shouldFallback: !claudeError.requestScoped,
+            cooldownMs: claudeError.cooldownMs || 0,
+            requestScoped: claudeError.requestScoped === true,
+          }
+        : checkFallbackError(result.status, errorText, 0, provider);
       // Local: while another combo member is left, advance instead of surfacing this
-      // member's error — no cooldown, the next member may serve the request.
+      // member's error - no cooldown, the next member may serve the request.
       if (!shouldFallback && i < rotatedModels.length - 1) {
         shouldFallback = true;
         cooldownMs = 0;
